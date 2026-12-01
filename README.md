@@ -14,6 +14,10 @@
   <a href="LICENSE">MIT License</a>
 </p>
 
+<p align="center">
+  <a href="https://www.producthunt.com/posts/clipnotch"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1338995&theme=light" alt="ClipNotch on Product Hunt" width="250" height="54"></a>
+</p>
+
 ClipNotch is a menu-bar app for macOS 14 or later. It keeps what you copy and gives it back from a drawer at the top of the screen. It is free and open source, and it makes no network requests.
 
 ## Install
