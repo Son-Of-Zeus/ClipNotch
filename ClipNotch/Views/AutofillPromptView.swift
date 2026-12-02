@@ -82,9 +82,7 @@ struct AutofillPromptView: View {
     }
 
     private var neverSuggestButton: some View {
-        Button(action: onNever) {
-            Label("Never suggest on this site", systemImage: "minus.circle")
-        }
+        Button("Never suggest on this site", action: onNever)
         .font(ClipNotchTypography.caption)
         .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
         .padding(.top, 2)
