@@ -29,6 +29,46 @@ final class FormAutofillTests: XCTestCase {
         XCTAssertTrue(AutofillProfileResolver.candidates(for: "address", preferredProfileID: work.id, profiles: [work, personal]).isEmpty)
     }
 
+    @MainActor
+    func testPromptOffersEligibleProfilesAndKeepsTheClickedProfileAfterRescan() {
+        let field = BrowserFormField(element: AXUIElementCreateSystemWide(), categoryID: email.id, labels: [email.label])
+        let work = DataPaletteProfile(name: "Work", fields: [DataPaletteField(label: "Email", value: "work@example.com")])
+        let personal = DataPaletteProfile(name: "Personal", fields: [DataPaletteField(label: "Email", value: "personal@example.com")])
+        let unrelated = DataPaletteProfile(name: "Other", fields: [DataPaletteField(label: "Phone", value: "111")])
+        let session = FormAutofillSession(page: MockFormAccessibility.makePage(), fields: [field], categories: [email],
+                                          profiles: [work, unrelated, personal])
+        XCTAssertEqual(session.eligibleProfiles.map(\.id), [work.id, personal.id])
+        let approvedCategories = session.categoryIDs
+
+        session.refresh(fields: [field], categories: [email], profiles: [personal, work])
+
+        XCTAssertTrue(session.confirmProfile(work.id, approvedCategories: approvedCategories))
+        XCTAssertEqual(session.preferredProfileID, work.id)
+    }
+
+    @MainActor
+    func testRescanDoesNotSubstituteAProfileOrApproveNewCategories() {
+        let phone = AutofillCategory(id: "phone", label: "Phone", synonyms: [])
+        let emailField = BrowserFormField(element: AXUIElementCreateSystemWide(), categoryID: email.id, labels: [email.label])
+        let phoneField = BrowserFormField(element: AXUIElementCreateSystemWide(), categoryID: phone.id, labels: [phone.label])
+        let work = DataPaletteProfile(name: "Work", fields: [DataPaletteField(label: "Email", value: "work@example.com")])
+        let personal = DataPaletteProfile(name: "Personal", fields: [
+            DataPaletteField(label: "Email", value: "personal@example.com"),
+            DataPaletteField(label: "Phone", value: "111")
+        ])
+        let session = FormAutofillSession(page: MockFormAccessibility.makePage(), fields: [emailField],
+                                          categories: [email, phone], profiles: [work, personal])
+        let approvedCategories = session.categoryIDs
+
+        session.refresh(fields: [emailField], categories: [email, phone], profiles: [personal])
+        XCTAssertEqual(session.eligibleProfiles.map(\.id), [personal.id])
+        XCTAssertFalse(session.confirmProfile(work.id, approvedCategories: approvedCategories))
+
+        session.refresh(fields: [emailField, phoneField], categories: [email, phone], profiles: [personal])
+        XCTAssertFalse(session.confirmProfile(personal.id, approvedCategories: approvedCategories))
+        XCTAssertNil(session.preferredProfileID)
+    }
+
     func testGoogleFormsRequiredQuestionNameMatchesWithoutLooseSubstringMatching() {
         let teamName = AutofillCategory(id: "team name", label: "Team Name", synonyms: [])
         XCTAssertEqual(FormFieldMatcher.match(labels: ["Team Name Required question"], categories: [teamName]), "team name")

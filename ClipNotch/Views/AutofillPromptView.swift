@@ -3,10 +3,9 @@ import SwiftUI
 struct AutofillPromptView: View {
     let session: FormAutofillSession
     let metrics: NotchMetrics
-    var onAccept: () -> Void
+    var onAccept: (UUID) -> Void
     var onNotNow: () -> Void
     var onNever: () -> Void
-    var onProfile: (DataPaletteProfile) -> Void
     var onValue: (DataPaletteValue) -> Void
     var onHeightChange: (CGFloat) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,19 +32,23 @@ struct AutofillPromptView: View {
                 }
                 content
                 if session.stage != .filling && session.stage != .result {
-                    if session.stage != .prompt {
+                    if session.stage != .prompt || session.eligibleProfiles.count <= 1 {
                         Button("Not now", action: onNotNow)
                             .font(ClipNotchTypography.button)
                             .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
                             .padding(.vertical, 4)
                     }
-                    Button(action: onNever) {
-                        Label("Never suggest on this site", systemImage: "minus.circle")
+                    if session.stage == .prompt && session.eligibleProfiles.count > 1 {
+                        HStack(spacing: 14) {
+                            Button("Not now", action: onNotNow)
+                                .font(ClipNotchTypography.button)
+                                .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
+                                .padding(.vertical, 4)
+                            neverSuggestButton
+                        }
+                    } else {
+                        neverSuggestButton
                     }
-                    .font(ClipNotchTypography.caption)
-                    .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 18)
@@ -78,12 +81,20 @@ struct AutofillPromptView: View {
         .onChange(of: session.isClosing) { _, closing in isVisible = !closing }
     }
 
+    private var neverSuggestButton: some View {
+        Button("Never suggest on this site", action: onNever)
+        .font(ClipNotchTypography.caption)
+        .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
+        .padding(.top, 2)
+    }
+
     @ViewBuilder private var content: some View {
         switch session.stage {
         case .prompt:
+            let profiles = session.eligibleProfiles
             VStack(spacing: 6) {
                 Text("Fill this form?").font(ClipNotchTypography.title)
-                Text(session.suggestedProfileName.map { "Use your \($0) details." } ?? "Choose your saved details.")
+                Text(profiles.count == 1 ? "Use your \(profiles[0].name) details." : "Choose your saved details.")
                     .font(ClipNotchTypography.callout)
                     .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
             }
@@ -105,34 +116,32 @@ struct AutofillPromptView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 30)
-            HStack(spacing: 8) {
-                Button("Not now", action: onNotNow)
-                    .buttonStyle(AutofillActionStyle())
-                Button(session.isPreparing ? "Checking fields…" : "Fill \(session.fields.count) \(session.fields.count == 1 ? "field" : "fields")", action: onAccept)
+            if profiles.count == 1, let profile = profiles.first {
+                HStack(spacing: 8) {
+                    Button("Not now", action: onNotNow)
+                        .buttonStyle(AutofillActionStyle())
+                    Button(session.isPreparing ? "Checking fields…" : "Fill \(session.fields.count) \(session.fields.count == 1 ? "field" : "fields")") {
+                        onAccept(profile.id)
+                    }
                     .buttonStyle(AutofillActionStyle(isPrimary: true))
                     .disabled(session.isPreparing)
-            }
-            .padding(.top, 2)
-
-        case .profiles:
-            let profiles = AutofillProfileResolver.eligibleProfiles(for: Set(session.categories.map(\.id)), profiles: session.profiles)
-            VStack(spacing: 6) {
-                Text("Choose a profile").font(ClipNotchTypography.title)
-                Text("Use one profile for this form.")
-                    .font(ClipNotchTypography.callout)
-                    .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
-            }
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(profiles) { profile in
-                        AutofillChoiceRow(title: profile.name, subtitle: session.coverage(for: profile),
-                                          symbol: profileSymbol(for: profile.name)) {
-                            onProfile(profile)
+                }
+                .padding(.top, 2)
+            } else if !profiles.isEmpty {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(profiles) { profile in
+                            AutofillChoiceRow(title: "Fill with \(profile.name)", subtitle: session.coverage(for: profile),
+                                              symbol: profileSymbol(for: profile.name)) {
+                                onAccept(profile.id)
+                            }
                         }
                     }
                 }
+                .frame(height: min(CGFloat(profiles.count) * 66 - 8, 180))
+                .disabled(session.isPreparing)
+                .opacity(session.isPreparing ? 0.6 : 1)
             }
-            .frame(height: min(CGFloat(profiles.count) * 66 - 8, 180))
 
         case .valueChoice:
             let label = session.categories.first { $0.id == session.choiceCategoryID }?.label ?? "this field"

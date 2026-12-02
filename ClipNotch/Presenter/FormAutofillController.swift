@@ -5,17 +5,20 @@ import SwiftUI
 @Observable
 @MainActor
 final class FormAutofillSession {
-    enum Stage: Equatable { case prompt, profiles, valueChoice, filling, result }
+    enum Stage: Equatable { case prompt, valueChoice, filling, result }
 
     let id = UUID()
     let page: BrowserPage
     private(set) var fields: [BrowserFormField]
     private(set) var categories: [AutofillCategory]
+    var categoryIDs: Set<String> { Set(categories.map(\.id)) }
+    var eligibleProfiles: [DataPaletteProfile] {
+        AutofillProfileResolver.eligibleProfiles(for: categoryIDs, profiles: profiles)
+    }
     var stage: Stage = .prompt
     var isPreparing = false
-    var profiles: [DataPaletteProfile] = []
-    var preferredProfileID: UUID?
-    var suggestedProfileName: String?
+    private(set) var profiles: [DataPaletteProfile]
+    private(set) var preferredProfileID: UUID?
     var selectedValues: [String: DataPaletteValue] = [:]
     var choiceCategoryID: String?
     var choices: [DataPaletteValue] = []
@@ -24,24 +27,31 @@ final class FormAutofillSession {
     var wasStopped = false
     var isClosing = false
 
-    init(page: BrowserPage, fields: [BrowserFormField], categories: [AutofillCategory]) {
+    init(page: BrowserPage, fields: [BrowserFormField], categories: [AutofillCategory], profiles: [DataPaletteProfile]) {
         self.page = page
         self.fields = fields
         self.categories = categories.filter { category in fields.contains { $0.categoryID == category.id } }
+        self.profiles = profiles
     }
 
     func refresh(fields: [BrowserFormField], categories: [AutofillCategory], profiles: [DataPaletteProfile]) {
         guard stage == .prompt, !isPreparing else { return }
         self.fields = fields
         self.categories = categories.filter { category in fields.contains { $0.categoryID == category.id } }
-        let eligible = AutofillProfileResolver.eligibleProfiles(for: Set(self.categories.map(\.id)), profiles: profiles)
-        suggestedProfileName = eligible.count == 1 ? eligible.first?.name : nil
+        self.profiles = profiles
     }
 
     func coverage(for profile: DataPaletteProfile) -> String {
         categories.filter { category in
             profile.fields.contains { DataPaletteType.identifier(for: $0.label) == category.id && !$0.value.isEmpty }
         }.map(\.label).joined(separator: ", ")
+    }
+
+    func confirmProfile(_ profileID: UUID, approvedCategories: Set<String>) -> Bool {
+        guard categoryIDs.isSubset(of: approvedCategories),
+              eligibleProfiles.contains(where: { $0.id == profileID }) else { return false }
+        preferredProfileID = profileID
+        return true
     }
 }
 
@@ -143,21 +153,21 @@ final class FormAutofillController {
                 cancel()
             } else {
                 session.refresh(fields: fields, categories: categories, profiles: appState.dataPalette.profiles)
+                if session.eligibleProfiles.isEmpty { cancel() }
             }
             return
         }
         guard !fields.isEmpty else { return }
-        let session = FormAutofillSession(page: page, fields: fields, categories: categories)
-        session.refresh(fields: fields, categories: categories, profiles: appState.dataPalette.profiles)
+        let session = FormAutofillSession(page: page, fields: fields, categories: categories, profiles: appState.dataPalette.profiles)
+        guard !session.eligibleProfiles.isEmpty else { return }
         self.session = session
         let metrics = ScreenUtilities.notchMetrics(bodyHeight: 480)
         self.metrics = metrics
         panel.open(frame: metrics.windowFrame, content: AutofillPromptView(
             session: session, metrics: metrics,
-            onAccept: { [weak self] in self?.accept() },
+            onAccept: { [weak self] profileID in self?.accept(profileID: profileID) },
             onNotNow: { [weak self] in self?.dismiss(excludeSite: false) },
             onNever: { [weak self] in self?.dismiss(excludeSite: true) },
-            onProfile: { [weak self] profile in self?.choose(profile: profile) },
             onValue: { [weak self] value in self?.choose(value: value) },
             onHeightChange: { [weak self] height in
                 self?.promptHeight = height
@@ -173,9 +183,10 @@ final class FormAutofillController {
         cancel()
     }
 
-    private func accept() {
-        guard let session, session.stage == .prompt, !session.isPreparing else { return }
-        let approvedCategories = Set(session.categories.map(\.id))
+    private func accept(profileID: UUID) {
+        guard let session, session.stage == .prompt, !session.isPreparing,
+              session.eligibleProfiles.contains(where: { $0.id == profileID }) else { return }
+        let approvedCategories = session.categoryIDs
         session.isPreparing = true
         preparationTask = Task { [weak self, weak session] in
             guard let self, let session else { return }
@@ -186,24 +197,11 @@ final class FormAutofillController {
             session.isPreparing = false
             guard !fields.isEmpty else { cancel(); return }
             session.refresh(fields: fields, categories: categories, profiles: appState.dataPalette.profiles)
+            guard !session.eligibleProfiles.isEmpty else { cancel(); return }
             // New categories must be shown in the prompt before they receive consent.
-            guard Set(session.categories.map(\.id)).isSubset(of: approvedCategories) else { return }
-            session.profiles = appState.dataPalette.profiles
-            let eligible = AutofillProfileResolver.eligibleProfiles(for: Set(session.categories.map(\.id)), profiles: session.profiles)
-            if eligible.count == 1 {
-                choose(profile: eligible[0])
-            } else if !eligible.isEmpty {
-                session.stage = .profiles
-            } else {
-                cancel()
-            }
+            guard session.confirmProfile(profileID, approvedCategories: approvedCategories) else { return }
+            resolveValues()
         }
-    }
-
-    private func choose(profile: DataPaletteProfile) {
-        guard let session, session.stage == .prompt || session.stage == .profiles else { return }
-        session.preferredProfileID = profile.id
-        resolveValues()
     }
 
     private func choose(value: DataPaletteValue) {
