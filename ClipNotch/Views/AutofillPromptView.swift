@@ -120,18 +120,14 @@ struct AutofillPromptView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(profiles) { profile in
-                            Button {
+                            AutofillChoiceRow(title: "Fill with \(profile.name)", subtitle: session.coverage(for: profile),
+                                              symbol: profileSymbol(for: profile.name)) {
                                 onAccept(profile.id)
-                            } label: {
-                                Text("Fill with \(profile.name)")
-                                    .lineLimit(2)
-                                    .frame(height: 30)
                             }
-                            .buttonStyle(AutofillActionStyle(isPrimary: true))
                         }
                     }
                 }
-                .frame(height: min(CGFloat(profiles.count) * 58 - 8, 166))
+                .frame(height: min(CGFloat(profiles.count) * 66 - 8, 180))
                 .disabled(session.isPreparing)
                 .opacity(session.isPreparing ? 0.6 : 1)
                 Button("Not now", action: onNotNow)

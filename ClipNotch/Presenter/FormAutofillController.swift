@@ -41,6 +41,12 @@ final class FormAutofillSession {
         self.profiles = profiles
     }
 
+    func coverage(for profile: DataPaletteProfile) -> String {
+        categories.filter { category in
+            profile.fields.contains { DataPaletteType.identifier(for: $0.label) == category.id && !$0.value.isEmpty }
+        }.map(\.label).joined(separator: ", ")
+    }
+
     func confirmProfile(_ profileID: UUID, approvedCategories: Set<String>) -> Bool {
         guard categoryIDs.isSubset(of: approvedCategories),
               eligibleProfiles.contains(where: { $0.id == profileID }) else { return false }
