@@ -3,10 +3,9 @@ import SwiftUI
 struct AutofillPromptView: View {
     let session: FormAutofillSession
     let metrics: NotchMetrics
-    var onAccept: () -> Void
+    var onAccept: (UUID) -> Void
     var onNotNow: () -> Void
     var onNever: () -> Void
-    var onProfile: (DataPaletteProfile) -> Void
     var onValue: (DataPaletteValue) -> Void
     var onHeightChange: (CGFloat) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,9 +80,10 @@ struct AutofillPromptView: View {
     @ViewBuilder private var content: some View {
         switch session.stage {
         case .prompt:
+            let profiles = session.eligibleProfiles
             VStack(spacing: 6) {
                 Text("Fill this form?").font(ClipNotchTypography.title)
-                Text(session.suggestedProfileName.map { "Use your \($0) details." } ?? "Choose your saved details.")
+                Text(profiles.count == 1 ? "Use your \(profiles[0].name) details." : "Choose your saved details.")
                     .font(ClipNotchTypography.callout)
                     .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
             }
@@ -105,34 +105,38 @@ struct AutofillPromptView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 30)
-            HStack(spacing: 8) {
-                Button("Not now", action: onNotNow)
-                    .buttonStyle(AutofillActionStyle())
-                Button(session.isPreparing ? "Checking fields…" : "Fill \(session.fields.count) \(session.fields.count == 1 ? "field" : "fields")", action: onAccept)
+            if profiles.count == 1, let profile = profiles.first {
+                HStack(spacing: 8) {
+                    Button("Not now", action: onNotNow)
+                        .buttonStyle(AutofillActionStyle())
+                    Button(session.isPreparing ? "Checking fields…" : "Fill \(session.fields.count) \(session.fields.count == 1 ? "field" : "fields")") {
+                        onAccept(profile.id)
+                    }
                     .buttonStyle(AutofillActionStyle(isPrimary: true))
                     .disabled(session.isPreparing)
-            }
-            .padding(.top, 2)
-
-        case .profiles:
-            let profiles = AutofillProfileResolver.eligibleProfiles(for: Set(session.categories.map(\.id)), profiles: session.profiles)
-            VStack(spacing: 6) {
-                Text("Choose a profile").font(ClipNotchTypography.title)
-                Text("Use one profile for this form.")
-                    .font(ClipNotchTypography.callout)
-                    .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
-            }
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(profiles) { profile in
-                        AutofillChoiceRow(title: profile.name, subtitle: session.coverage(for: profile),
-                                          symbol: profileSymbol(for: profile.name)) {
-                            onProfile(profile)
+                }
+                .padding(.top, 2)
+            } else if !profiles.isEmpty {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(profiles) { profile in
+                            Button {
+                                onAccept(profile.id)
+                            } label: {
+                                Text("Fill with \(profile.name)")
+                                    .lineLimit(2)
+                                    .frame(height: 30)
+                            }
+                            .buttonStyle(AutofillActionStyle(isPrimary: true))
                         }
                     }
                 }
+                .frame(height: min(CGFloat(profiles.count) * 58 - 8, 166))
+                .disabled(session.isPreparing)
+                .opacity(session.isPreparing ? 0.6 : 1)
+                Button("Not now", action: onNotNow)
+                    .buttonStyle(AutofillActionStyle())
             }
-            .frame(height: min(CGFloat(profiles.count) * 66 - 8, 180))
 
         case .valueChoice:
             let label = session.categories.first { $0.id == session.choiceCategoryID }?.label ?? "this field"
