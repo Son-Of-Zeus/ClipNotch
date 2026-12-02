@@ -32,19 +32,23 @@ struct AutofillPromptView: View {
                 }
                 content
                 if session.stage != .filling && session.stage != .result {
-                    if session.stage != .prompt {
+                    if session.stage != .prompt || session.eligibleProfiles.count <= 1 {
                         Button("Not now", action: onNotNow)
                             .font(ClipNotchTypography.button)
                             .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
                             .padding(.vertical, 4)
                     }
-                    Button(action: onNever) {
-                        Label("Never suggest on this site", systemImage: "minus.circle")
+                    if session.stage == .prompt && session.eligibleProfiles.count > 1 {
+                        HStack(spacing: 14) {
+                            Button("Not now", action: onNotNow)
+                                .font(ClipNotchTypography.button)
+                                .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
+                                .padding(.vertical, 4)
+                            neverSuggestButton
+                        }
+                    } else {
+                        neverSuggestButton
                     }
-                    .font(ClipNotchTypography.caption)
-                    .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 18)
@@ -75,6 +79,15 @@ struct AutofillPromptView: View {
         .animation(ClipNotchMotion.standard(reduceMotion: reduceMotion), value: session.stage)
         .onAppear { isVisible = !session.isClosing }
         .onChange(of: session.isClosing) { _, closing in isVisible = !closing }
+    }
+
+    private var neverSuggestButton: some View {
+        Button(action: onNever) {
+            Label("Never suggest on this site", systemImage: "minus.circle")
+        }
+        .font(ClipNotchTypography.caption)
+        .foregroundStyle(ClipNotchDesign.drawerSecondaryText)
+        .padding(.top, 2)
     }
 
     @ViewBuilder private var content: some View {
@@ -130,8 +143,6 @@ struct AutofillPromptView: View {
                 .frame(height: min(CGFloat(profiles.count) * 66 - 8, 180))
                 .disabled(session.isPreparing)
                 .opacity(session.isPreparing ? 0.6 : 1)
-                Button("Not now", action: onNotNow)
-                    .buttonStyle(AutofillActionStyle())
             }
 
         case .valueChoice:
